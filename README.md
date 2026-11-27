@@ -9,7 +9,7 @@ Replaces all 37 music tracks with higher quality audio from the PC and PS2 relea
 
 - Replaces 37 BGM/SONG tracks and one sound effect
 - Encodes lossless FLAC sources into CRI ADX
-- Optional resampling to 37,800 Hz or 32,768 Hz
+- Resamples to 32,728 Hz by default (the DS output rate), with soxr when available
 - Optional trimming and timing adjustments
 - Loop point preservation with 2KB alignment
 - Supports all ROMs

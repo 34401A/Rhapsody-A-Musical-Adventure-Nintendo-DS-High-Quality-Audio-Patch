@@ -145,14 +145,35 @@ def resolve_shifts(manifest,config_file,no_shift,overrides):
 def samples_for_shift(seconds,rate):
  return int((seconds*int(rate)).to_integral_value(rounding=ROUND_HALF_UP))
 
-def ffmpeg_shift_filter(rate,shift_samples):
+_SOXR_CACHE={}
+def ffmpeg_has_soxr(ffmpeg):
+ if ffmpeg not in _SOXR_CACHE:
+  try:
+   p=subprocess.run(
+    [ffmpeg,'-nostdin','-hide_banner','-loglevel','error','-f','s16le','-ar','44100','-ac','1','-i','pipe:0',
+     '-af','aresample=32728:resampler=soxr:precision=28','-f','null','-'],
+    input=b'\x00'*2048,stdout=subprocess.PIPE,stderr=subprocess.PIPE
+   )
+   _SOXR_CACHE[ffmpeg]=(p.returncode==0)
+  except OSError:
+   _SOXR_CACHE[ffmpeg]=False
+ return _SOXR_CACHE[ffmpeg]
+
+def ffmpeg_shift_filter(rate,shift_samples,use_soxr=False,end_samples=None):
  # Resample FIRST to target rate, so fractional-second operations are exact
  # regardless of source format / sample rate or SWAR --wave-rate override.
- filters=[f'aresample={int(rate)}']
+ if use_soxr:
+  resamp=f'aresample={int(rate)}:resampler=soxr:precision=28'
+ else:
+  resamp=f'aresample={int(rate)}:filter_size=128:phase_shift=10:cutoff=0.92'
+ filters=[resamp]
  if shift_samples<0:
   filters.extend([f'atrim=start_sample={-shift_samples}','asetpts=PTS-STARTPTS'])
  elif shift_samples>0:
   filters.append(f'adelay={shift_samples}S:all=1')
+ if end_samples is not None:
+  # Cut on the shifted output timeline (used to end a track at the DS loop end).
+  filters.append(f'atrim=end_sample={int(end_samples)}')
  return ','.join(filters)
 
 def effective_rate(source_rate,limit):
@@ -181,9 +202,11 @@ def generate_adx(ffmpeg,flac,output,meta,shift_samples=0,output_rate=None):
  source_rate=int(meta['sample_rate'])
  target_rate=int(output_rate) if output_rate is not None else source_rate
  if not 8000<=target_rate<=96000:raise ValueError('Unsupported ADX output sample rate')
+ end_sec=meta.get('loop_end_seconds_from_original_NDS')
+ end_samples=int((Decimal(str(end_sec))*target_rate).to_integral_value(rounding=ROUND_HALF_UP)) if end_sec is not None else None
  with tempfile.TemporaryDirectory(prefix='adxframe_') as td:
   base=Path(td)/'encoded.adx'
-  cmd=[ffmpeg,'-nostdin','-loglevel','error','-y','-i',str(flac),'-map','0:a:0','-af',ffmpeg_shift_filter(target_rate,shift_samples),'-ar',str(target_rate),'-c:a','adpcm_adx','-f','adx',str(base)]
+  cmd=[ffmpeg,'-nostdin','-loglevel','error','-y','-i',str(flac),'-map','0:a:0','-af',ffmpeg_shift_filter(target_rate,shift_samples,use_soxr=ffmpeg_has_soxr(ffmpeg),end_samples=end_samples),'-ar',str(target_rate),'-c:a','adpcm_adx','-f','adx',str(base)]
   p=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
   if p.returncode:raise RuntimeError(f'FFmpeg could not encode {flac.name}: {p.stderr.decode(errors="replace")[-1200:]}')
   d=base.read_bytes()
@@ -195,6 +218,10 @@ def generate_adx(ffmpeg,flac,output,meta,shift_samples=0,output_rate=None):
  expected_rate=target_rate
  if expected_rate and rate!=expected_rate:raise ValueError('Unexpected ADX sample rate: '+flac.name)
  if not 1<n<=0xffffffff or not 8000<=rate<=96000:raise ValueError('Unsupported ADX encoder parameters')
+ if end_samples is not None:
+  # The encoder pads the last 32-sample frame; keep the exact length in the header.
+  if not end_samples<=n<end_samples+32:raise ValueError(f'ADX length {n} does not match the requested end {end_samples}: {flac.name}')
+  n=end_samples
  frame_count=(n+31)//32
  byte_count=frame_count*36
  if len(d)<data_start+byte_count:raise ValueError('Encoded ADX frame data is incomplete')
@@ -214,13 +241,11 @@ def generate_adx(ffmpeg,flac,output,meta,shift_samples=0,output_rate=None):
  looping=st is not None
  if looping:
   # Relative markers in the source audio must follow the shifted timeline.
-  # For NDS-derived loop-start time, the old code used n as the end marker;
-  # that is already the shifted output length and must NOT be shifted twice.
+  # NDS-derived loop times are already on the shifted DS target timeline
+  # (en=n is the shifted, optionally DS-end-trimmed output length), so neither is shifted again.
   if ls:
    st+=shift_samples
    en+=shift_samples
-  else:
-   st+=shift_samples
   if not (0<=st<en<=n+32):raise ValueError(f'Invalid loop range for {flac.name}: {st}..{en} / {n}; the shift may overlap the loop start')
   st=max(0,(st//32)*32)
   header_len=(-((st//32)*36))%2048
@@ -229,7 +254,7 @@ def generate_adx(ffmpeg,flac,output,meta,shift_samples=0,output_rate=None):
   header_len=64
  head=bytearray(header_len)
  head[0:2]=b'\x80\x00';struct.pack_into('>H',head,2,header_len-4)
- head[4:8]=d[4:8];head[8:16]=d[8:16];head[16:18]=d[16:18]
+ head[4:8]=d[4:8];head[8:16]=d[8:16];head[16:18]=d[16:18];beput32(head,12,n)
  head[18:20]=b'\x04\x00' # CRI ADX v4, essential to game's ADXT streaming library.
  if looping:
   beput32(head,0x20,1);beput32(head,0x24,1)
@@ -282,9 +307,9 @@ def ima_encode_pcm16(samples):
  while len(packet)%4:packet.append(0)
  return bytes(packet)
 
-def make_swar_wave(ffmpeg,source,rate=44100,shift_samples=0):
+def make_swar_wave(ffmpeg,source,rate=32728,shift_samples=0):
  if not 8000<=rate<=48000:raise ValueError('Sound effect sample rate must be between 8,000 and 48,000 Hz')
- command=[ffmpeg,'-nostdin','-loglevel','error','-i',str(source),'-ac','1','-af',ffmpeg_shift_filter(rate,shift_samples),'-ar',str(rate),'-f','s16le','-acodec','pcm_s16le','pipe:1']
+ command=[ffmpeg,'-nostdin','-loglevel','error','-i',str(source),'-ac','1','-af',ffmpeg_shift_filter(rate,shift_samples,use_soxr=ffmpeg_has_soxr(ffmpeg)),'-ar',str(rate),'-f','s16le','-acodec','pcm_s16le','pipe:1']
  p=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
  if p.returncode:raise RuntimeError('FFmpeg could not decode the SWAR source audio: '+p.stderr.decode(errors='replace')[-350:])
  import array
@@ -314,10 +339,12 @@ def rewrite_sdat_wave02(old,waverecord):
  for i in range(3,15):put32(new,0x3c+4*i,offs[i]+delta)
  full=bytearray(old[:st]+new+old[st+lng:])
  put32(full,8,len(full))
- # FILE block size stored at file_off + 4, FAT at entry + 4.
- put32(full,file_off+4,u32(old,file_off+4)+delta)
+ # FILE block size stored in SDAT header at 0x2c and FILE block header at file_off + 4, FAT at entry + 4.
+ new_file_sz=u32(old,file_off+4)+delta
+ put32(full,0x2c,new_file_sz)
+ put32(full,file_off+4,new_file_sz)
  put32(full,entry+4,lng+delta)
- if u32(full,file_off+4)!=len(full)-file_off or u32(full,entry+4)!=len(new):raise ValueError('SDAT size verification failed')
+ if u32(full,0x2c)!=len(full)-file_off or u32(full,file_off+4)!=len(full)-file_off or u32(full,entry+4)!=len(new):raise ValueError('SDAT size verification failed')
  if any(u32(new,0x3c+4*i)>=len(new) for i in range(15)):raise ValueError('SWAR sample offset is out of range')
  return bytes(full)
 
@@ -338,7 +365,7 @@ def main(argv=None):
  ap.add_argument('--no-shift',action='store_true',help='Disable preset shifts (explicit --shift overrides still apply)')
  ap.add_argument('--shift',action='append',default=[],metavar='TRACK=SECONDS',help='Override a track offset in seconds; may be repeated')
  ap.add_argument('--resample',choices=['ask','32728','keep','32768','37800'],default='ask',help='Pre-encode sample-rate cap: ask (default 32728), 32728, keep, or 32768; legacy 37800 is also accepted')
- ap.add_argument('--wave-rate',type=int,default=44100,help='WAVE_SE_02 output sample rate (default 44100; in-game behavior unverified)')
+ ap.add_argument('--wave-rate',type=int,default=None,help='WAVE_SE_02 output sample rate (default: follow music --resample cap)')
  ap.add_argument('--allow-partial',action='store_true',help='Allow missing ADX tracks to be skipped')
  ap.add_argument('--yes',action='store_true',help='Allow a modified or unrecognized ROM without an interactive confirmation')
  ap.add_argument('--dry-run',action='store_true',help='Validate inputs without patching')
@@ -368,8 +395,9 @@ def main(argv=None):
  use_presets=False if a.no_shift else choose_shift_mode(a.shift_mode)
  shifts=resolve_shifts(manifest,a.shift_config.expanduser().resolve(),not use_presets,a.shift)
 
+ wave_rate=a.wave_rate if a.wave_rate is not None else effective_rate(manifest['WAVE_SE_02']['sample_rate'],rate_limit)
  shift_summary=[(key,value) for key,value in shifts.items() if value and (key in selected or (key=='WAVE_SE_02' and not a.no_swar))]
- print(f'{len(selected)} tracks | rate: {rate_limit or "source"} | shift: {"preset" if use_presets else "off"} | SE_02: {"off" if a.no_swar else "on"}')
+ print(f'{len(selected)} tracks | rate: {rate_limit or "source"} | shift: {"preset" if use_presets else "off"} | SE_02: {"off" if a.no_swar else f"{wave_rate} Hz"}')
  if not official:
   print('Non-retail ROM. Check compatibility before using.')
   if not a.yes and sys.stdin.isatty():
@@ -412,11 +440,11 @@ def main(argv=None):
      log.append({'path':key,'file_id':filenames[key]['file_id'],'rom_start':st,'rom_end':en,**info})
      if idx%5==0 or idx==len(selected):print(f'  ADX {idx}/{len(selected)}',flush=True)
     if swar_ok:
-     newwave,smp=make_swar_wave(ffmpeg,HERE/manifest['WAVE_SE_02']['source'],a.wave_rate,samples_for_shift(shifts['WAVE_SE_02'],a.wave_rate))
+     newwave,smp=make_swar_wave(ffmpeg,HERE/manifest['WAVE_SE_02']['source'],wave_rate,samples_for_shift(shifts['WAVE_SE_02'],wave_rate))
      original=filenames['SND/sound_data.sdat'];sdat=rewrite_sdat_wave02(d[original['start']:original['end']],newwave)
      off=writer.tell();st=align_up(off,ALIGN_ROM);writer.write(b'\xff'*(st-off));writer.write(sdat);en=writer.tell()
      writer.seek(original['fat_entry']);writer.write(struct.pack('<II',st,en));writer.seek(en)
-     log.append({'path':'SND/sound_data.sdat:WAVE_SE_02','file_id':original['file_id'],'rom_start':st,'rom_end':en,'sample_rate':a.wave_rate,'samples':smp,'bytes':len(sdat),'shift_samples':samples_for_shift(shifts['WAVE_SE_02'],a.wave_rate),'shift_seconds_effective':round(samples_for_shift(shifts['WAVE_SE_02'],a.wave_rate)/a.wave_rate,8)})
+     log.append({'path':'SND/sound_data.sdat:WAVE_SE_02','file_id':original['file_id'],'rom_start':st,'rom_end':en,'sample_rate':wave_rate,'samples':smp,'bytes':len(sdat),'shift_samples':samples_for_shift(shifts['WAVE_SE_02'],wave_rate),'shift_seconds_effective':round(samples_for_shift(shifts['WAVE_SE_02'],wave_rate)/wave_rate,8)})
     # Geometry: DS nominal size power of two between 128KiB and 512MiB. No fake 4GiB FATs.
     used=writer.tell()
     cap=0
@@ -438,7 +466,7 @@ def main(argv=None):
     if key.endswith('.adx'):check_adx(payload,expect_loop=x['loop'])
     else:assert payload[:4]==b'SDAT' and u32(payload,8)==len(payload)
   final_log=output.with_suffix('.audio_report.json')
-  final_log.write_text(json.dumps({'input':str(rom),'input_sha256':digest,'detected':name,'official':official,'output':str(output),'size_bytes':output.stat().st_size,'elapsed_seconds':round(time.monotonic()-t0,1),'replacements':log,'resample_mode':rate_limit if rate_limit is not None else 'keep','resampled_tracks':len(converted),'shift_preset_enabled':use_presets,'shift_configuration':{k:str(v) for k,v in shifts.items() if v},'notes':'Audio rebuilt from lossless FLAC with optional pre-encode resampling and time shifts; original ROM untouched. SWAR playback requires in-game check.'},ensure_ascii=False,indent=2),encoding='utf8')
+  final_log.write_text(json.dumps({'input':str(rom),'input_sha256':digest,'detected':name,'official':official,'output':str(output),'size_bytes':output.stat().st_size,'elapsed_seconds':round(time.monotonic()-t0,1),'replacements':log,'resample_mode':rate_limit if rate_limit is not None else 'keep','resampler':'soxr' if ffmpeg_has_soxr(ffmpeg) else 'swr','wave_rate':wave_rate if swar_ok else None,'resampled_tracks':len(converted),'shift_preset_enabled':use_presets,'shift_configuration':{k:str(v) for k,v in shifts.items() if v},'notes':'Audio rebuilt from lossless FLAC with optional pre-encode resampling and time shifts; original ROM untouched. SWAR playback requires in-game check.'},ensure_ascii=False,indent=2),encoding='utf8')
   print('Saved:',output)
   print('Report:',final_log)
   return 0

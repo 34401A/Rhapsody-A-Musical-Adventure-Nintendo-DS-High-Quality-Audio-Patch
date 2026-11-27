@@ -9,7 +9,7 @@
       "channels": 2,
       "samples": 7579604,
       "loop_samples": [
-        4692774,
+        4692523,
         7579603
       ],
       "source_flac_sha256": "4b872f6cddb36028dcd32fa847da111c2eec665caec5076b5106dac650688a3a"
@@ -22,7 +22,7 @@
       "channels": 2,
       "samples": 4335606,
       "loop_samples": [
-        1250655,
+        1252280,
         4335605
       ],
       "source_flac_sha256": "2e0c60c8744668770499ea2aa6bdb67ebe5633c1e7be2a0a85e2ea26e33ce94b"
@@ -48,7 +48,7 @@
       "channels": 2,
       "samples": 7272462,
       "loop_samples": [
-        4733636,
+        4754350,
         7272461
       ],
       "source_flac_sha256": "8b11c0a3ad743bb6404209b51a5f06cb869d27e2a9d74f9bbec7ad78e2d4071e"
@@ -61,7 +61,7 @@
       "channels": 2,
       "samples": 4602076,
       "loop_samples": [
-        2023135,
+        2022960,
         4602075
       ],
       "source_flac_sha256": "91a4419a63697867ff33e39c1c7eb88d3415111454f1730695b9149c479978df"
@@ -74,7 +74,7 @@
       "channels": 2,
       "samples": 3998700,
       "loop_samples": [
-        850372,
+        849224,
         3998699
       ],
       "source_flac_sha256": "6f785dd8a679f0dfe5afba3f7ca41a8ab6d071f657d430b08f27af8ba9500c19"
@@ -100,7 +100,7 @@
       "channels": 2,
       "samples": 3545744,
       "loop_samples": [
-        926168,
+        927673,
         3545743
       ],
       "source_flac_sha256": "ddaf19b421346c57c9676248831a1d23eb59b32d0d68a5a7ac752e7d42d195b4"
@@ -113,7 +113,7 @@
       "channels": 2,
       "samples": 5886357,
       "loop_samples": [
-        1355698,
+        1355081,
         5886356
       ],
       "source_flac_sha256": "d8f18579656dabdd7e48e5aae36129d9b19ca01c6fac43bbf70eeb43d60a3410"
@@ -126,7 +126,7 @@
       "channels": 2,
       "samples": 4834588,
       "loop_samples": [
-        973868,
+        975101,
         4834587
       ],
       "source_flac_sha256": "310b602b735b51a5e8d747f7e8bbd94e3d517784d272c2028b5eaacf67f5ca64"
@@ -139,7 +139,7 @@
       "channels": 2,
       "samples": 7733866,
       "loop_samples": [
-        3793327,
+        3788387,
         7733865
       ],
       "source_flac_sha256": "679ea8689b217298eabac09fcb77d851505c14ed5e5b919334ac4b22173eeefe"
@@ -152,7 +152,7 @@
       "channels": 2,
       "samples": 5635344,
       "loop_samples": [
-        1870122,
+        1872144,
         5635343
       ],
       "source_flac_sha256": "48497ef42642e32162cd89f77664a37fc6fb2d76d1a67f5c246bbfd898675e4b"
@@ -165,7 +165,7 @@
       "channels": 2,
       "samples": 6446525,
       "loop_samples": [
-        2042234,
+        2043139,
         6446524
       ],
       "source_flac_sha256": "a4b8e0e83b87bb380220f0f1c15e841b60215afde830110ea38a9ecb29eff110"
@@ -217,7 +217,7 @@
       "channels": 2,
       "samples": 4717866,
       "loop_samples": [
-        1366795,
+        1366265,
         4717865
       ],
       "source_flac_sha256": "6bf47947428867c715726f553f597828ea1b0a086e45a69168df2640cca455a4"
@@ -230,7 +230,7 @@
       "channels": 2,
       "samples": 3940070,
       "loop_samples": [
-        1578071,
+        1576309,
         3940069
       ],
       "source_flac_sha256": "4e7979f473ffdfaac63d74d4372f278eac3c5b507c49b0832c82b3b013578997"
@@ -243,7 +243,7 @@
       "channels": 2,
       "samples": 5636615,
       "loop_samples": [
-        2346374,
+        2351164,
         5636614
       ],
       "source_flac_sha256": "a378f63dbc38d407f37ef2640837d63115cd62b23eeed76fb6020a926eb92f37"
@@ -256,7 +256,7 @@
       "channels": 2,
       "samples": 5053486,
       "loop_samples": [
-        1142667,
+        1149165,
         5053485
       ],
       "source_flac_sha256": "78b91387c72d525bc050dc60f6cf07c8b2ac8c0725037e3bcc0cd0e93a9ccaeb"
@@ -380,6 +380,7 @@
       "channels": 2,
       "samples": 7308000,
       "loop_start_seconds_from_original_NDS": 21.414161167,
+      "loop_end_seconds_from_original_NDS": 64.745538988,
       "source_flac_sha256": "dc8d8122b4a42127f2b6de4516cc8e44216c1429321baaf29e86511c8f932000"
     },
     "SND/song10.adx": {
@@ -438,5 +439,5 @@
       "source_flac_sha256": "074ccc902e1b7981545529f2072ba3ccd2ecdb1c6e367d7de6f8920f764b90aa"
     }
   },
-  "notes": "PC 16-bit PCM WAV transcoded losslessly to FLAC; BGM source smpl loops retained in loop_samples. Original user PS2 FLACs byte-identical. Preserve all lengths."
+  "notes": "PC 16-bit PCM WAV transcoded losslessly to FLAC; 15 confirmed BGM loop_samples start points seam-corrected from original PC smpl offsets; song09 is cut at the DS loop end and loops 21.414s->64.746s like the DS original. Original user PS2 FLACs byte-identical. Preserve all lengths."
 }
